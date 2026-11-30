@@ -1,0 +1,30 @@
+[project]
+name = "worktrace"
+version = "0.1.0"
+description = "MCP server for cross-tool work intelligence: cycle times, bottlenecks, repetition and automation opportunities."
+readme = "README.md"
+authors = [
+    { name = "nithinskumar866", email = "nithinsofficial86@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "duckdb>=2.0.0",
+    "httpx>=0.29.0",
+    "mcp[cli]>=2.3.0,<3",
+]
+
+[project.scripts]
+worktrace = "worktrace:main"
+
+[build-system]
+requires = ["uv_build>=0.12.1,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
