@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="430" viewBox="0 0 900 430" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Answering "what should we automate?" today versus with WorkTrace</title>
+  <desc id="d">Today: export reports from each tool, stitch spreadsheets, guess which steps repeat, and present unsourced savings. With WorkTrace: ask the AI assistant; it calls deterministic tools over all connected tools and returns measured counts, the team-controlled bottleneck, ready-to-use rules, and estimates only from stated assumptions, with no per-person data.</desc>
+  <rect width="900" height="430" fill="#ffffff"/>
+  <text x="24" y="34" font-size="17" font-weight="600" fill="#191919">"What should our support team automate first?"</text>
+
+  <!-- left: today -->
+  <rect x="24" y="56" width="414" height="350" rx="12" fill="#fafafa" stroke="#e0e0e0"/>
+  <text x="44" y="88" font-size="15" font-weight="600" fill="#191919">Today (typical)</text>
+  <g font-size="13.5" fill="#191919">
+    <text x="44" y="122">1. Export a report from the helpdesk</text>
+    <text x="44" y="148">2. Export another from Jira, another from GitHub</text>
+    <text x="44" y="174">3. Stitch them in a spreadsheet by hand</text>
+    <text x="44" y="200">4. Read tickets to guess which steps repeat</text>
+    <text x="44" y="226">5. Present "we could save 20%" with no source</text>
+  </g>
+  <g font-size="13" fill="#666666">
+    <text x="44" y="268">✗ Days of analyst time, repeated every quarter</text>
+    <text x="44" y="292">✗ Customer waiting mixed into "the team is slow"</text>
+    <text x="44" y="316">✗ Dashboards show averages, not repeated steps</text>
+    <text x="44" y="340">✗ Raw exports often contain names and ticket text</text>
+    <text x="44" y="364">✗ An AI given raw API access improvises its maths</text>
+  </g>
+
+  <!-- right: with worktrace -->
+  <rect x="462" y="56" width="414" height="350" rx="12" fill="#eef5fd" stroke="#84b9f3"/>
+  <text x="482" y="88" font-size="15" font-weight="600" fill="#191919">With WorkTrace</text>
+  <g font-size="13.5" fill="#191919">
+    <text x="482" y="122">1. Ask the question in Claude (or any MCP client)</text>
+    <text x="482" y="148">2. It calls find_bottlenecks and</text>
+    <text x="498" y="168">rank_automation_candidates</text>
+    <text x="482" y="194">3. You get rules ready to paste into a trigger:</text>
+    <text x="498" y="214" font-style="italic">"When moved to tech, add tag escalated"</text>
+  </g>
+  <g font-size="13" fill="#191919">
+    <text x="482" y="256">✓ Seconds, any time, across every connected tool</text>
+    <text x="482" y="280">✓ Customer waiting separated from team time</text>
+    <text x="482" y="304">✓ Repeated steps measured: count, consistency, gap</text>
+    <text x="482" y="328">✓ Pseudonymised, no ticket text, groups under 3 hidden</text>
+    <text x="482" y="352">✓ Deterministic numbers; savings only as labelled</text>
+    <text x="498" y="372">estimates from your stated assumptions</text>
+  </g>
+</svg>

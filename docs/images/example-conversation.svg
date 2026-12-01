@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="560" viewBox="0 0 820 560" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Example: asking Claude about support operations through WorkTrace</title>
+  <desc id="d">A user asks where tickets are slow and what to automate. Claude calls find_bottlenecks and rank_automation_candidates, then answers with the measured numbers and a labelled estimate. Figures are from the synthetic demo data.</desc>
+  <rect width="820" height="560" fill="#ffffff"/>
+  <rect x="12" y="12" width="796" height="536" rx="14" fill="#fafafa" stroke="#e0e0e0"/>
+  <text x="36" y="44" font-size="13" font-weight="600" fill="#666666">Claude · worktrace-support connected</text>
+  <text x="784" y="44" font-size="12" fill="#999999" text-anchor="end">illustration · synthetic demo data</text>
+
+  <!-- user -->
+  <rect x="250" y="62" width="534" height="62" rx="12" fill="#e8f1fc"/>
+  <text x="268" y="88" font-size="14" fill="#191919">Where are our support tickets slow, and what should we</text>
+  <text x="268" y="108" font-size="14" fill="#191919">automate first? Assume about 1 minute per manual step.</text>
+
+  <!-- tool calls -->
+  <g font-family="ui-monospace, 'Cascadia Code', Consolas, monospace" font-size="12.5" fill="#191919">
+    <rect x="36" y="142" width="470" height="30" rx="7" fill="#ffffff" stroke="#d9d9d9"/>
+    <text x="50" y="162">⚙ find_bottlenecks(entity="support_ticket")</text>
+    <rect x="36" y="180" width="560" height="30" rx="7" fill="#ffffff" stroke="#d9d9d9"/>
+    <text x="50" y="200">⚙ rank_automation_candidates(minutes_per_step=1)</text>
+  </g>
+
+  <!-- answer -->
+  <rect x="36" y="226" width="748" height="302" rx="12" fill="#ffffff" stroke="#e0e0e0"/>
+  <g font-size="14" fill="#191919">
+    <text x="56" y="256" font-weight="600">Where time goes (last 30 days, 764 tickets solved)</text>
+    <text x="56" y="282">• Half of all ticket time (51%) is waiting on customers. That is not your team's delay.</text>
+    <text x="56" y="306">• Your own bottleneck is the <tspan font-weight="600">tech queue</tspan>: escalated tickets take a median 65h,</text>
+    <text x="72" y="326">and 59% of that time is in "open" (queued or being handled). tier1 solves in 10h.</text>
+    <text x="56" y="350">• Billing's first reply is slower (3.5h vs 1.9h); its tickets are routed by hand before any reply.</text>
+
+    <text x="56" y="386" font-weight="600">What to automate first (measured)</text>
+    <text x="56" y="412">1. When a ticket is moved to tech, add tag "escalated": 41 times a week; agents</text>
+    <text x="72" y="432">already do it after 88% of escalations, about 1.5 minutes later.</text>
+    <text x="56" y="456">2. When a ticket opens with tag "billing", move it to group billing: 40 times a week.</text>
+
+    <text x="56" y="492" font-weight="600">Estimate (from your assumption of 1 min/step, not measured)</text>
+    <text x="56" y="514">≈ 36 + 35 hours a year of manual clicks. The trend vs the previous 30 days is not significant.</text>
+  </g>
+</svg>

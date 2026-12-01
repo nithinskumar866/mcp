@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="266" viewBox="0 0 820 266" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Top automation candidates found</title>
+  <desc id="d">Manual steps per week that a rule could do (synthetic demo data, last 30 days). Rule 1: when a ticket is moved to group tech, add tag escalated, 41.1 per week, done 88 percent of the time. Rule 2: when a ticket opens with tag billing, move it to group billing, 40.4 per week.</desc>
+  <rect width="820" height="266" fill="#ffffff"/>
+  <text x="24" y="34" font-size="17" font-weight="600" fill="#191919">Manual steps per week that a rule could do</text>
+  <text x="24" y="56" font-size="13" fill="#666666">rank_automation_candidates · measured counts · synthetic demo data, last 30 days</text>
+
+  <g stroke="#e6e6e6" stroke-width="1">
+    <line x1="24" y1="76" x2="24" y2="212"/><line x1="144" y1="76" x2="144" y2="212"/>
+    <line x1="264" y1="76" x2="264" y2="212"/><line x1="384" y1="76" x2="384" y2="212"/><line x1="504" y1="76" x2="504" y2="212"/>
+  </g>
+  <g font-size="11" fill="#666666" text-anchor="middle">
+    <text x="24" y="230">0</text><text x="144" y="230">10</text><text x="264" y="230">20</text>
+    <text x="384" y="230">30</text><text x="504" y="230">40 / week</text>
+  </g>
+
+  <!-- 1 step/week = 12px -->
+  <text x="24" y="94" font-size="13" fill="#191919"><tspan font-weight="600">#1</tspan>  When a ticket is moved to group <tspan font-weight="600">tech</tspan>, add tag <tspan font-weight="600">escalated</tspan></text>
+  <rect x="24" y="102" width="493.2" height="26" rx="4" fill="#257de0"/>
+  <text x="527" y="120" font-size="13" fill="#191919">41.1 · people do it after 88% of escalations</text>
+
+  <text x="24" y="160" font-size="13" fill="#191919"><tspan font-weight="600">#2</tspan>  When a ticket opens with tag <tspan font-weight="600">billing</tspan>, move it to group <tspan font-weight="600">billing</tspan></text>
+  <rect x="24" y="168" width="484.8" height="26" rx="4" fill="#257de0"/>
+  <text x="519" y="186" font-size="13" fill="#191919">40.4 · on every first touch</text>
+
+  <text x="24" y="254" font-size="12" fill="#666666">Savings appear only if you supply minutes per step, and are then labelled as estimates. At 1 min/step: ≈36 and ≈35 hours a year.</text>
+</svg>
