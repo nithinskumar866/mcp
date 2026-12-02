@@ -65,9 +65,14 @@ async def test_mcp_protocol_surface(seeded_db):
     server = build_server(load_settings(db_path=path, tenant_id="demo", pseudonym_key=KEY))
     async with Client(server) as client:
         tools = {t.name: t for t in (await client.list_tools()).tools}
+        writers = {"record_decision", "delete_decision"}
         assert set(tools) == {"query_activity", "get_cycle_time", "find_bottlenecks", "compare_periods",
-                              "find_repetition", "rank_automation_candidates"}
-        assert all(t.annotations.read_only_hint for t in tools.values())
+                              "find_repetition", "rank_automation_candidates",
+                              "list_decisions", "check_decision"} | writers
+        # every analysis tool is read-only; only the decision log can be written to
+        assert all(t.annotations.read_only_hint for n, t in tools.items() if n not in writers)
+        assert not any(tools[n].annotations.read_only_hint for n in writers)
+        assert tools["delete_decision"].annotations.destructive_hint
 
         ok = await client.call_tool("query_activity",
                                     {"days": 14, "end": "2026-11-16", "group_by": ["team", "week"]})

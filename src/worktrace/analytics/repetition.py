@@ -21,6 +21,7 @@ Deliberately excluded:
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -324,3 +325,88 @@ def find_repetition(
             "events_scanned": len(events),
         },
     )
+
+
+_LABEL_RE = re.compile(
+    r"^(?P<a>\w+)(?:\[(?P<a_attr>\w+)=(?P<a_val>[^\]]*)\])?"
+    r"(?: \(when tagged (?P<ctx>[^)]+)\))?"
+    r" -> (?P<b>\w+)(?:\[(?P<b_attr>\w+)=(?P<b_val>[^\]]*)\])?$"
+)
+
+
+def parse_pattern(label: str) -> tuple[tuple[str, str | None], str | None, tuple[str, str | None]]:
+    """Parse a pattern label as returned by find_repetition, e.g.
+    "ticket_group_changed[to=tech] -> ticket_tag_added[tag=escalated]".
+    Returns ((activity_a, detail_a), tag_condition, (activity_b, detail_b))."""
+    m = _LABEL_RE.match(label.strip())
+    if not m:
+        raise InvalidQuery(f"pattern {label!r} is not a find_repetition pattern such as "
+                           "'ticket_group_changed[to=tech] -> ticket_tag_added[tag=escalated]'")
+    for side in ("a", "b"):
+        activity, attr = m[side], m[f"{side}_attr"]
+        if attr is not None and DETAIL_ATTR.get(activity) != attr:
+            raise InvalidQuery(f"pattern step {activity}[{attr}=...] is not a known step")
+    return (m["a"], m["a_val"]), m["ctx"], (m["b"], m["b_val"])
+
+
+def count_pattern(con, tenant_id: str, window: Window, pattern: str, *, teams: list[str] | None = None,
+                  max_gap_minutes: int = 30, min_group_size: int = 3) -> dict:
+    """How often one known pattern happened in a window, split into people vs automation.
+
+    Uses the same definitions as find_repetition (same work item, within max_gap_minutes,
+    same-instant same-person changes are one action, customers' steps never count), but
+    keeps bot follow-ups so a step that was automated shows up as automated, not as gone.
+    The manual count is withheld when 1..min_group_size-1 people did it.
+    """
+    (a_act, a_val), ctx, (b_act, b_val) = parse_pattern(pattern)
+
+    def match(step: Step, activity: str, value: str | None) -> bool:
+        return step.activity == activity and (value is None or step.detail == value)
+
+    events = _load(con, tenant_id, window, teams)
+    by_item: dict[str, list[_Ev]] = defaultdict(list)
+    for e in events:
+        by_item[e.work_key].append(e)
+
+    triggers = manual = automated = 0
+    people: set = set()
+    max_gap_s = max_gap_minutes * 60
+    for evs in by_item.values():
+        tags: set[str] = set()
+        for i, a in enumerate(evs):
+            if match(a.step, a_act, a_val) and (ctx is None or ctx in tags):
+                triggers += 1
+                for b in evs[i + 1:i + 1 + MAX_LOOKAHEAD]:
+                    gap_s = (b.ts - a.ts).total_seconds()
+                    if gap_s > max_gap_s:
+                        break
+                    if not match(b.step, b_act, b_val) or b.step == a.step:
+                        continue
+                    if gap_s == 0 and b.actor == a.actor and b.step.source == a.step.source:
+                        continue
+                    if b.is_external:
+                        continue
+                    if b.is_bot:
+                        automated += 1
+                    else:
+                        manual += 1
+                        people.add(b.actor)
+                    break
+            if a.step.activity in TAG_ACTIVITIES and a.step.detail:
+                tags.add(a.step.detail)
+
+    weeks = max((window.end - window.start).total_seconds() / (7 * 86400), 1 / 7)
+    withheld = 0 < len(people) < min_group_size
+    done = manual + automated
+    return {
+        "pattern": pattern,
+        "triggers": triggers,
+        "manual": None if withheld else manual,
+        "manual_per_week": None if withheld else round(manual / weeks, 1),
+        "manual_withheld": withheld,
+        "automated": automated,
+        "automated_per_week": round(automated / weeks, 1),
+        "automated_share": round(automated / done, 3) if done else None,
+        "follow_up_rate": round(done / triggers, 3) if triggers else None,
+        "weeks": round(weeks, 2),
+    }

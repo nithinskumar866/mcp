@@ -43,12 +43,18 @@ class SupportConfig:
     end: datetime | None = None
     tenant_id: str = "demo-support"
     tickets_per_day: float = 25.0
+    # Optional process changes, to give decision tracking a known "after" (ground truth):
+    # from this time a trigger (bot) adds the escalated tag instead of the agent ...
+    escalation_trigger_from: datetime | None = None
+    # ... and from this time tech picks up escalations faster (queue median 30h -> 12h).
+    tech_queue_fix_from: datetime | None = None
 
 
 def generate_support(con: duckdb.DuckDBPyConnection, cfg: SupportConfig, pseudonym_key: bytes) -> dict:
     end = cfg.end or datetime.now(timezone.utc).replace(tzinfo=None, minute=0, second=0, microsecond=0)
     start = end - timedelta(days=cfg.days)
     gen = _Helpdesk(random.Random(cfg.seed), EventWriter(con, cfg.tenant_id), pseudonym_key, end)
+    gen.trigger_from, gen.queue_fix_from = cfg.escalation_trigger_from, cfg.tech_queue_fix_from
     for status, category in STATUSES.items():
         gen.w.status_category(SOURCE, status, category)
     t = start
@@ -65,6 +71,8 @@ def generate_support(con: duckdb.DuckDBPyConnection, cfg: SupportConfig, pseudon
 class _Helpdesk:
     def __init__(self, rng: random.Random, writer: EventWriter, key: bytes, end: datetime) -> None:
         self.rng, self.w, self.end = rng, writer, end
+        self.trigger_from: datetime | None = None
+        self.queue_fix_from: datetime | None = None
         self.n_events = 0
         self.n_tickets = 0
         self.agents = {
@@ -124,8 +132,12 @@ class _Helpdesk:
             t += self.dur(1)
             if rng.random() < 0.7:
                 group("tech", t, a)
-                ev("ticket_tag_added", t + timedelta(minutes=1 + rng.random()), a, tag="escalated")
-                t += self.dur(30)  # tech queue: the planted team-controlled bottleneck
+                if self.trigger_from and t >= self.trigger_from:
+                    ev("ticket_tag_added", t, self.trigger_bot, tag="escalated")  # automated
+                else:
+                    ev("ticket_tag_added", t + timedelta(minutes=1 + rng.random()), a, tag="escalated")
+                fixed = self.queue_fix_from and t >= self.queue_fix_from
+                t += self.dur(12 if fixed else 30)  # tech queue: the planted team-controlled bottleneck
                 a = agent("tech")
                 ev("ticket_note_added", t, a)
                 if rng.random() < 0.15:  # ping-pong back to tier1, then escalated again

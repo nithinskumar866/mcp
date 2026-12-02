@@ -4,12 +4,12 @@
 
 WorkTrace is an [MCP](https://modelcontextprotocol.io) server. It reads the event history of your
 work tools (Zendesk, Jira, GitHub, process event logs), turns it into one common timeline, and
-gives AI assistants such as Claude six read-only tools for questions like:
+gives AI assistants such as Claude tools for questions like:
 
 - *Where do our support tickets lose time, and how much of that is waiting on customers?*
 - *Which group bounces tickets back the most?*
-- *Did resolution time actually improve after last month's change, or is it noise?*
 - *What do people do by hand, again and again, that a rule could do instead?*
+- *We automated that last month. Did it actually work?*
 
 **The server computes every number; the AI only explains them.** Counts are measured from
 recorded events. Savings appear only as labelled estimates built from assumptions you supply.
@@ -25,6 +25,7 @@ No tool reports on individual people.
 
 - [Why WorkTrace](#why-worktrace)
 - [What it finds](#what-it-finds)
+- [Decisions: did the change work?](#decisions-did-the-change-work)
 - [How it works](#how-it-works)
 - [Tools, resources and prompts](#tools-resources-and-prompts)
 - [What an answer looks like](#what-an-answer-looks-like)
@@ -106,6 +107,36 @@ These are not suggested, because a rule can't do them:
 
 ---
 
+## Decisions: did the change work?
+
+Finding what to automate is half the job; the other half is knowing whether it helped.
+WorkTrace keeps a small log of team process decisions and measures each one later.
+
+1. **Record it** when the team decides: `record_decision("Trigger adds tag escalated when a ticket
+   moves to tech", decided_on="2026-10-17", pattern=<the pattern from rank_automation_candidates>)`.
+2. **Check it** after a few weeks: `check_decision(decision_id)` compares an equal window before
+   and after the date, with the same definitions and significance tests as `compare_periods`. If
+   the decision targeted a repeated step, it also counts that step being done by people versus by
+   automation.
+
+On synthetic data where a trigger took over the tag and tech's queue got faster on 17 Oct:
+
+| Check (30 days before vs after) | Before | After | Outcome |
+|---|---|---|---|
+| Escalated tag added by hand | 39.7 / week | 0 / week (100% by the trigger) | improved, p < 0.001 |
+| Tech resolution time, median | 68h | 40h | improved, p < 0.001 |
+| Tech rework rate | 10.6% | 15.5% | no significant change (p = 0.18) |
+| **Verdict** | | | **improved** |
+
+On the same data *without* the change, the same check says **no measurable change**.
+
+Rules: the verdict is one of improved, worsened, mixed, no measurable change, inconclusive or
+too early (under 7 days of data). Every result says that before/after shows *whether* numbers
+moved, not *why*, and lists other decisions in the same weeks. Decision text is scrubbed of
+secrets, links with tokens and email addresses before it is saved.
+
+---
+
 ## How it works
 
 ![WorkTrace architecture](docs/images/architecture.svg)
@@ -117,7 +148,7 @@ These are not suggested, because a rule can't do them:
    (a PR implements a Jira issue), and each tool's status categories. Every row is keyed by tenant.
 3. **Analytics** are plain SQL and Python with no AI involved. Lead time, stages, rework,
    repetition and significance tests are all reproducible.
-4. **MCP server** exposes the analytics as read-only tools. Each answer carries `meta`: what
+4. **MCP server** exposes the analytics as read-only tools (only the decision log is writable). Each answer carries `meta`: what
    was measured, over which window, from how many items, by which method, and with which caveats.
 5. **The AI assistant** decides which tools to call and explains the result. Its instructions
    tell it never to invent figures, never to present estimates as measured, and never to infer
@@ -127,7 +158,8 @@ These are not suggested, because a rule can't do them:
 
 ## Tools, resources and prompts
 
-All tools are read-only. Time windows default to the last 30 days; pass `days`, or `start`/`end`.
+The analysis tools are read-only; only `record_decision` and `delete_decision` write, and only to
+the decision log. Time windows default to the last 30 days; pass `days`, or `start`/`end`.
 
 | Tool | Answers | Key inputs | Returns |
 |---|---|---|---|
@@ -137,6 +169,10 @@ All tools are read-only. Time windows default to the last 30 days; pass `days`, 
 | `compare_periods` | Did it get better or worse? | `entity`, `metric` (lead_time, stage_time, throughput, arrivals, rework_rate, review times), two periods | both values, change, direction, p-value, `significant`, warning if volume shifted |
 | `find_repetition` | What do people repeat by hand? | `max_gap_minutes`, `min_occurrences`, `min_consistency`, `include_bots` | patterns with count, per week, consistency, coverage, gap, same-person share, teams, optional tag condition |
 | `rank_automation_candidates` | What should we automate first? | `minutes_per_step` and `cost_per_hour` (your assumptions, optional) | ranked rules in plain English, where to build them, measured volume, wrong-fire rate, `estimate` block only if you gave assumptions |
+| `record_decision` | Remember what we changed | `title`, `entity`, `decided_on`, optional `teams`, `metrics`, `pattern`, `rationale` | the stored decision and its id (text scrubbed of secrets and contact details) |
+| `list_decisions` | What have we decided? | none | decisions, newest first, with `review_due` |
+| `check_decision` | Did it work? | `decision_id`, optional `days` | verdict, before/after per metric with p-values, manual vs automated step counts, overlapping decisions |
+| `delete_decision` | Remove a mistaken entry | `decision_id` | confirmation |
 
 | Resource | Contents |
 |---|---|
@@ -147,6 +183,7 @@ All tools are read-only. Time windows default to the last 30 days; pass `days`, 
 |---|---|
 | `support_operations_review` | full support review: resolution and first response, team bottleneck vs customer waiting, automation (asks you for minutes per step before estimating) |
 | `delivery_flow_review` | the same for software delivery (Jira + GitHub) |
+| `decision_review` | checks every recorded decision that has enough data and reports the verdicts |
 
 ---
 
@@ -245,7 +282,7 @@ uv run worktrace seed --reset                                                   
 # run the MCP server (stdio)
 uv run worktrace --db data/support.duckdb --tenant demo-support serve
 
-# tests (49)
+# tests (59)
 uv run pytest
 ```
 
@@ -287,6 +324,7 @@ Start a new Claude Code session, type `/mcp`, and check that `worktrace-support`
 - "Which group has the slowest first response, and why might that be?"
 - "Compare resolution time for the last 30 days with the 30 days before. Is the change real?"
 - "What manual steps should we automate first? Assume 1 minute per step."
+- "We switched on that escalated-tag trigger on 17 October. Record it, and check it next month."
 - Or pick the **Review support operations** prompt.
 
 ---
@@ -367,6 +405,8 @@ These are enforced in code and covered by tests.
   coverage is reported. Unlinked work is never guessed.
 - **Changes come with a significance test.** A trend is not called an improvement unless
   the test says so.
+- **Decisions are measured, not assumed.** A decision check reports whether the numbers moved,
+  says plainly that this does not prove cause, and never attributes the change to a person.
 
 ---
 
@@ -388,9 +428,9 @@ These are enforced in code and covered by tests.
 ```
 src/worktrace/
   __init__.py                 CLI: seed, import (jira | zendesk), serve
-  server.py                   MCP surface: 6 tools, 2 resources, 2 prompts
+  server.py                   MCP surface: 10 tools, 2 resources, 3 prompts
   schema.py                   event store schema, activity vocabulary, status categories
-  privacy.py                  pseudonymisation, small-group suppression
+  privacy.py                  pseudonymisation, small-group suppression, text scrubbing
   db.py                       connections and automatic schema upgrades
   analytics/
     activity.py               query_activity
@@ -398,6 +438,7 @@ src/worktrace/
     flow.py                   find_bottlenecks, compare_periods, rework
     repetition.py             find_repetition (incl. tag-conditioned patterns)
     automation.py             rank_automation_candidates (rules, exclusions, estimates)
+    decisions.py              record / list / check / delete decisions
     stats.py                  percentiles, Mann-Whitney U, Poisson and proportion tests
   ingest/
     store.py                  buffered, idempotent writer used by every importer
@@ -414,7 +455,8 @@ docs/images/                  README figures
 
 | Area | State |
 |---|---|
-| 6 tools, 2 resources, 2 prompts | done |
+| 10 tools, 2 resources, 3 prompts | done |
+| Decision tracking (record, then check before vs after) | done |
 | Support tickets, Jira issues, GitHub PRs as work types | done |
 | Zendesk importer | done. Tested against a fake API built from Zendesk's docs; **not yet run on a live account** |
 | Jira importer | done, run on Apache's public Jira |

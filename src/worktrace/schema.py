@@ -77,6 +77,24 @@ CREATE TABLE IF NOT EXISTS status_map (
     PRIMARY KEY (tenant_id, source, status)
 );
 
+-- Team process decisions ("we automated the escalated tag"), checked later against the
+-- measured metrics. Free text is scrubbed of secrets and contact details before storage.
+CREATE TABLE IF NOT EXISTS decisions (
+    tenant_id          VARCHAR NOT NULL,
+    decision_id        VARCHAR NOT NULL,
+    title              VARCHAR NOT NULL,
+    rationale          VARCHAR,
+    decided_on         TIMESTAMP NOT NULL,  -- when the change took effect (UTC)
+    entity             VARCHAR NOT NULL,    -- work item type the decision affects
+    teams              JSON,                -- owning teams in scope, NULL = all
+    metrics            JSON NOT NULL,       -- compare_periods metrics to check
+    stage              VARCHAR,             -- for metric stage_time
+    pattern            VARCHAR,             -- find_repetition pattern the decision targets
+    review_after_days  INTEGER NOT NULL,
+    recorded_at        TIMESTAMP NOT NULL,
+    PRIMARY KEY (tenant_id, decision_id)
+);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     tenant_id        VARCHAR NOT NULL,
     source           VARCHAR NOT NULL,

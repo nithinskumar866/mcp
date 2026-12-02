@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from contextlib import contextmanager
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+import duckdb
 from mcp_types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 from worktrace import __version__
 from worktrace.analytics.activity import query_activity as _query_activity
+from worktrace.analytics import decisions as _decisions
 from worktrace.analytics.common import InvalidQuery, Window, resolve_window
 from worktrace.analytics.flow import compare_periods as _compare_periods
 from worktrace.analytics.flow import find_bottlenecks as _find_bottlenecks
@@ -41,10 +44,16 @@ Rules for interpreting results:
 - Support tickets: statuses in the 'waiting' category (pending, on-hold) are time waiting on the
   customer or a third party. Do not call them the team's bottleneck; use largest_stage_team_controlled.
   Customers are one anonymous external party and never count as staff.
+- Decisions: after the user decides to change something (e.g. automate a candidate), offer
+  record_decision with the date it takes effect. check_decision later compares before vs after;
+  report its verdict with the caveat that before/after does not prove cause. Never put people's
+  names, contact details or secrets in decision text.
 Read worktrace://metrics for metric definitions and worktrace://sources for data coverage.
 """
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False)
+WRITES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
+DELETES = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False)
 
 Days = Annotated[int, Field(ge=1, le=730, description="Look-back window in days, ending at `end` (or now).")]
 IsoDate = Annotated[str | None, Field(description="ISO-8601 date/datetime (UTC). Overrides `days` when set.")]
@@ -81,6 +90,32 @@ def build_server(settings: Settings | None = None) -> MCPServer:
             yield con
         finally:
             con.close()
+
+    @contextmanager
+    def write_db():
+        if not settings.db_path.exists():
+            raise ToolError(f"No WorkTrace database at {settings.db_path}. Import or seed data first.")
+        # Readers hold the file only for the length of one call, so a short retry is enough.
+        for attempt in range(10):
+            try:
+                con = connect(settings.db_path)
+                break
+            except duckdb.IOException as exc:
+                if attempt == 9:
+                    raise ToolError("The WorkTrace database is busy (another process is using it). "
+                                    "Try again in a moment.") from exc
+                time.sleep(0.2)
+        try:
+            yield con
+        finally:
+            con.close()
+
+    def run_decision(fn: Callable, *, write: bool = False, **kwargs) -> AnalysisResult:
+        try:
+            with (write_db() if write else db()) as con:
+                return AnalysisResult(**fn(con, settings.tenant_id, **kwargs))
+        except (InvalidQuery, DatabaseNotFound) as exc:
+            raise ToolError(str(exc)) from exc
 
     def run(fn: Callable, window_args: tuple | Callable[[], dict], **kwargs) -> AnalysisResult:
         # Expected failures (bad arguments, no data yet) become clean tool errors for the client.
@@ -288,6 +323,69 @@ def build_server(settings: Settings | None = None) -> MCPServer:
             min_consistency=min_consistency, top_n=top_n,
         )
 
+    @server.tool(title="Record a decision", annotations=WRITES, structured_output=True)
+    def record_decision(
+        title: Annotated[str, Field(max_length=500, description="What was decided, e.g. 'Trigger adds tag "
+                                    "escalated when a ticket moves to tech'. No names, contact details or secrets.")],
+        entity: Entity,
+        decided_on: Annotated[str | None, Field(description="ISO date the change took effect (UTC). "
+                                                "Default: now.")] = None,
+        teams: Annotated[list[str] | None, Field(description="Teams whose metrics should be checked. "
+                                                 "Default: all.")] = None,
+        metrics: Annotated[
+            list[Literal["lead_time", "time_to_first_review", "first_review_to_merge", "stage_time",
+                         "throughput", "arrivals", "rework_rate"]] | None,
+            Field(description="Metrics to check later. Default: support_ticket lead_time + rework_rate; "
+                              "jira_issue lead_time + throughput; github_pr lead_time."),
+        ] = None,
+        stage: Annotated[str | None, Field(description="Stage name, needed with metric stage_time.")] = None,
+        pattern: Annotated[str | None, Field(description="If the decision automates a repeated step: its "
+                                             "`pattern` exactly as returned by find_repetition or "
+                                             "rank_automation_candidates.")] = None,
+        rationale: Annotated[str | None, Field(max_length=500, description="Why, in one or two sentences.")] = None,
+        review_after_days: Annotated[int, Field(ge=7, le=90, description="Days of data to collect after "
+                                                "the decision before checking it.")] = 30,
+    ) -> AnalysisResult:
+        """Record a team process decision so its effect can be measured later.
+
+        Use after the user decides to change how work is done: automate a candidate from
+        rank_automation_candidates, add a queue, change a policy. Ask the user for the date
+        it took effect if it is not today. Secrets and contact details are removed from the
+        text before saving. Returns the decision with its decision_id.
+        """
+        return run_decision(_decisions.record_decision, write=True, title=title, entity=entity,
+                            decided_on=decided_on, teams=teams, metrics=metrics, stage=stage,
+                            pattern=pattern, rationale=rationale, review_after_days=review_after_days)
+
+    @server.tool(title="List decisions", annotations=READ_ONLY, structured_output=True)
+    def list_decisions() -> AnalysisResult:
+        """List recorded decisions, newest first, with whether each is due for review."""
+        return run_decision(_decisions.list_decisions)
+
+    @server.tool(title="Check a decision", annotations=READ_ONLY, structured_output=True)
+    def check_decision(
+        decision_id: Annotated[str, Field(description="From record_decision or list_decisions.")],
+        days: Annotated[int | None, Field(ge=7, le=90, description="Days before and after the decision "
+                                          "to compare. Default: the decision's review period.")] = None,
+    ) -> AnalysisResult:
+        """Measure whether the numbers moved after a decision.
+
+        Compares equal windows before and after the decision date for each chosen metric
+        (same definitions and significance tests as compare_periods) and, if the decision
+        targeted a repeated step, how often people still do it by hand versus automation.
+        verdict is improved | worsened | mixed | no measurable change | inconclusive | too early.
+        Always say that before/after does not prove the decision caused the change.
+        """
+        return run_decision(_decisions.check_decision, decision_id=decision_id, days=days,
+                            min_group_size=settings.min_group_size)
+
+    @server.tool(title="Delete a decision", annotations=DELETES, structured_output=True)
+    def delete_decision(
+        decision_id: Annotated[str, Field(description="Decision to delete.")],
+    ) -> AnalysisResult:
+        """Delete a recorded decision (e.g. recorded by mistake). Confirm with the user first."""
+        return run_decision(_decisions.delete_decision, write=True, decision_id=decision_id)
+
     @server.resource("worktrace://metrics", name="metrics", title="Metric and activity definitions",
                      mime_type="application/json")
     def metrics_resource() -> str:
@@ -353,6 +451,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
             "category) from the team-controlled bottleneck (largest_stage_team_controlled).\n"
             "4. Call rank_automation_candidates. Ask me for minutes_per_step before estimating savings; "
             "without it, report only measured volume.\n"
+            "5. Call list_decisions and run check_decision on any that are due for review.\n"
             "Report numbers with sample sizes and meta.notes caveats. Never name or infer individuals."
         )
 
@@ -369,6 +468,19 @@ def build_server(settings: Settings | None = None) -> MCPServer:
             "4. Call query_activity grouped by activity to see where volume is.\n"
             "Report the largest bottleneck with its numbers, the sample sizes, and any caveats from "
             "meta.notes. Do not estimate effort or savings; state only measured figures."
+        )
+
+    @server.prompt(title="Review decisions")
+    def decision_review() -> str:
+        """Check whether recorded process decisions had a measurable effect."""
+        return (
+            "Review our recorded process decisions using WorkTrace.\n"
+            "1. Call list_decisions.\n"
+            "2. For each decision that is checkable, call check_decision.\n"
+            "3. For each, report the verdict, the before and after numbers with sample sizes, and the "
+            "manual-step change if there is one.\n"
+            "State that before/after comparisons do not prove cause, and point out decisions whose windows "
+            "overlap. Never name or infer individuals."
         )
 
     return server
