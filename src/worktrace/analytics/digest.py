@@ -33,6 +33,15 @@ def _data_end(con: duckdb.DuckDBPyConnection, tenant_id: str) -> datetime | None
     return con.execute("SELECT MAX(ts) FROM events WHERE tenant_id = ?", [tenant_id]).fetchone()[0]
 
 
+def _bottleneck(summary: dict, stages: list[dict]) -> dict:
+    # The headline stage is the team's own, so its share must be that stage's share, not the
+    # share of the overall largest stage (often a customer-waiting status).
+    stage = summary.get("largest_stage_team_controlled") or summary.get("largest_stage")
+    share = next((s["share_of_lead_time"] for s in stages if s["stage"] == stage), None)
+    return {"stage": stage, "team_controlled": "largest_stage_team_controlled" in summary,
+            "share_of_lead_time": share, "stuck_items": summary.get("stuck_items"), "stages": stages[:3]}
+
+
 def _describe_change(metric: str, data: dict) -> str:
     b, c, change = data["baseline"], data["comparison"], data.get("change") or {}
     if metric == "throughput":
@@ -56,7 +65,7 @@ def build_digest(con: duckdb.DuckDBPyConnection, tenant_id: str, *, days: int = 
 
     sections = []
     for entity in _entities_present(con, tenant_id, this):
-        bott = find_bottlenecks(con, tenant_id, this, entity=entity, top_n=3, min_group_size=min_group_size)
+        bott = find_bottlenecks(con, tenant_id, this, entity=entity, top_n=10, min_group_size=min_group_size)
         summary = bott["data"].get("summary") if bott["data"] else None
         changes = []
         for metric in CHANGE_METRICS:
@@ -80,13 +89,7 @@ def build_digest(con: duckdb.DuckDBPyConnection, tenant_id: str, *, days: int = 
             "label": ENTITY_LABELS.get(entity, entity),
             "completed": bott["meta"]["sample_size"],
             "teams": teams,
-            "bottleneck": None if not summary else {
-                "stage": summary.get("largest_stage_team_controlled") or summary.get("largest_stage"),
-                "team_controlled": "largest_stage_team_controlled" in summary,
-                "share_of_lead_time": summary.get("largest_stage_share"),
-                "stuck_items": summary.get("stuck_items"),
-                "stages": bott["data"]["stages"],
-            },
+            "bottleneck": None if not summary else _bottleneck(summary, bott["data"]["stages"]),
             "suppressed": bott["data"] is None,
             "significant_changes": changes,
         })

@@ -23,7 +23,10 @@ def test_digest_before_change_lists_the_manual_step_and_slow_queue(unchanged):
     [sec] = d["entities"]
     assert sec["entity"] == "support_ticket" and sec["completed"] > 100
     assert sec["teams"][0]["team"] == "tech" and sec["teams"][0]["lead_time_p50_h"] > 40
-    assert sec["bottleneck"]["team_controlled"]
+    b = sec["bottleneck"]
+    assert b["team_controlled"]
+    # The share shown must belong to the team-controlled stage, not the largest (waiting) stage.
+    assert b["share_of_lead_time"] == next(s["share_of_lead_time"] for s in b["stages"] if s["stage"] == b["stage"])
     assert ESCALATED in {r["pattern"] for r in d["repeated_steps"]}
     assert d["decisions_due"] == [] and d["decisions_pending"] == []
     md = render_markdown(d)

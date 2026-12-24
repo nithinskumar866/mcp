@@ -5,6 +5,8 @@ This document explains, from the beginning, everything about the two products:
 - **WorkTrace** (this repository, `nithinskumar866/mcp`): measures how work flows through a team's tools and what to automate.
 - **contextbaton** (repository `nithinskumar866/climcp`, folder `cli mcp`): keeps handoff notes and decisions for developers and their AI assistants.
 
+For WorkTrace alone, with a complete worked example from real output, see [WORKTRACE-EXPLAINED.md](WORKTRACE-EXPLAINED.md).
+
 It covers what MCP is, the idea behind each product, why each exists, how each works, the technology, real use cases, how they work together, why they are kept separate, what neither of them does, and where they are going.
 
 ---

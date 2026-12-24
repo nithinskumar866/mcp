@@ -15,6 +15,9 @@ gives AI assistants such as Claude tools for questions like:
 recorded events. Savings appear only as labelled estimates built from assumptions you supply.
 No tool reports on individual people.
 
+New here? [docs/WORKTRACE-EXPLAINED.md](docs/WORKTRACE-EXPLAINED.md) explains the whole project from top to
+bottom, with a complete worked example, the architecture and what it does not do.
+
 ![Example conversation: Claude answers using WorkTrace tools](docs/images/example-conversation.svg)
 
 *Illustration built from the tool output on the bundled synthetic helpdesk data.*
