@@ -42,7 +42,7 @@ admin to create the token.
 
 ### 2. They set the environment (2 min)
 
-In the PowerShell window that will run the import, **they** type:
+In the PowerShell window that will run the import, **they** type, after **pausing the screen share** so the token is never visible to you:
 
 ```powershell
 $env:ZENDESK_EMAIL = "their-admin@company.com"
@@ -106,6 +106,8 @@ Ask, in this order:
       unless an incremental re-import is planned.
 - [ ] They close the PowerShell window (the environment variables are gone with it).
 - [ ] Book the follow-up 30 days after any trigger they switch on (`check_decision`).
+      At the follow-up they create a fresh token, run the import with `--incremental` to fetch only
+      the new weeks, then revoke the token again.
 - [ ] Note the first three findings and what they said in the tracker.
 
 ## Things that go wrong
