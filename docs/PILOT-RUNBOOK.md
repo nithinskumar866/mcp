@@ -1,14 +1,18 @@
 # Pilot runbook: first import of a customer's Zendesk
 
 One page for running a pilot on a real Zendesk account. Follow it in order. Everything here
-is done **on a screen-share with the customer**, so that the token is typed by them and never
-sent to you.
+is done **on a screen-share with the customer**, and by default **the importer runs on the
+customer admin's computer**, so the token is typed there, never sent to you, and the data file
+stays with them unless they choose to send it. (This is what the public launch page promises.)
 
 ## Before the call (you, 10 minutes)
 
 - [ ] `uv sync` and `uv run pytest -q` pass on your machine.
 - [ ] Pick a tenant id for the customer, e.g. `acme`. It appears in file names and nothing else.
-- [ ] Generate a pseudonym key and keep it only in your password manager:
+- [ ] Send the admin the install steps a day ahead (they need Python 3.12+, uv and git; about
+      10 minutes on Windows or Mac).
+- [ ] On the call, the admin generates the pseudonym key on their own computer and keeps it in
+      their password manager:
       `python -c "import secrets; print(secrets.token_hex(32))"`.
       The same key must be used for every import of this customer, or people get new pseudonyms
       and their history splits.
@@ -18,6 +22,14 @@ sent to you.
       you will delete it on request with `worktrace delete-tenant`.
 
 ## On the call (30 minutes)
+
+### 0. Install the importer on their computer (10 min)
+
+```powershell
+git clone https://github.com/nithinskumar866/mcp.git worktrace
+cd worktrace
+uv sync
+```
 
 ### 1. They create a token (5 min)
 
@@ -35,7 +47,7 @@ In the PowerShell window that will run the import, **they** type:
 ```powershell
 $env:ZENDESK_EMAIL = "their-admin@company.com"
 $env:ZENDESK_API_TOKEN = "<paste>"
-$env:WORKTRACE_PSEUDONYM_KEY = "<the key from your password manager>"
+$env:WORKTRACE_PSEUDONYM_KEY = "<the key they just generated>"
 ```
 
 These last only for that window. Nothing is written to disk.
@@ -70,7 +82,9 @@ Rate limits: the export is limited to 10 requests a minute; audits are paged per
 
 ### 5. Look at the results together (15 min)
 
-Start the server and connect it in Claude Code (or use the CLI checks below):
+On their screen. If they have Claude Code or Claude Desktop, connect the server; otherwise run
+`worktrace digest` and walk through the Markdown it prints. Only if they choose to, they send you
+`data/acme.duckdb` afterwards (coded agents, no ticket text).
 
 ```powershell
 uv run worktrace --db data/acme.duckdb --tenant acme serve
@@ -90,7 +104,8 @@ Ask, in this order:
 
 - [ ] They revoke the API token in Zendesk (Admin Center → Zendesk API → the token → Delete),
       unless an incremental re-import is planned.
-- [ ] You close the PowerShell window (the environment variables are gone with it).
+- [ ] They close the PowerShell window (the environment variables are gone with it).
+- [ ] Book the follow-up 30 days after any trigger they switch on (`check_decision`).
 - [ ] Note the first three findings and what they said in the tracker.
 
 ## Things that go wrong
