@@ -298,12 +298,40 @@ uv run worktrace seed --reset                                                   
 # run the MCP server (stdio)
 uv run worktrace --db data/support.duckdb --tenant demo-support serve
 
-# tests (69)
+# weekly digest as Markdown (or --format json, --out digest.md)
+uv run worktrace --db data/support.duckdb --tenant demo-support digest --days 7
+
+# tests (73)
 uv run pytest
 ```
 
 `serve` waits silently for an MCP client to connect. To try it in a browser, use
 `uv run mcp dev`, or connect Claude as below.
+
+### Weekly digest
+
+`worktrace digest` summarises one period without an AI assistant: the largest team-controlled
+stage, lead time per team, significant changes against the previous period, repeated manual
+steps (marked when new), and decisions that are due, each with its `check_decision` verdict.
+Every number comes from the same functions the tools use. Run it on a schedule and send the
+file to the team; trimmed output on the demo data:
+
+```markdown
+## Support tickets
+Completed: 178.
+Largest team-controlled stage: **open** (43% of lead time). Items stuck past their usual time: 5.
+
+| Team | Completed | Lead time median | p90 |
+|---|---|---|---|
+| tech | 36 | 65.83h | 122.69h |
+| billing | 36 | 20.82h | 67.64h |
+| tier1 | 106 | 10.79h | 43.51h |
+
+## Repeated manual steps
+| Pattern | Per week | Consistency | People | |
+|---|---|---|---|---|
+| ticket_group_changed[to=tech] -> ticket_tag_added[tag=escalated] | 41.0 | 93% | 8 |  |
+```
 
 ---
 
@@ -456,6 +484,7 @@ src/worktrace/
     automation.py             rank_automation_candidates (rules, exclusions, estimates)
     rules.py                  Zendesk trigger bodies for candidates (deploy block)
     decisions.py              record / list / check / delete decisions
+    digest.py                 worktrace digest (period summary as Markdown or JSON)
     stats.py                  percentiles, Mann-Whitney U, Poisson and proportion tests
   ingest/
     store.py                  buffered, idempotent writer used by every importer
@@ -475,6 +504,7 @@ docs/images/                  README figures
 | 10 tools, 2 resources, 3 prompts | done |
 | Decision tracking (record, then check before vs after) | done |
 | Ready-to-install Zendesk trigger per candidate | done (returned as JSON; creating it in Zendesk is a manual step) |
+| Weekly digest (`worktrace digest`, Markdown or JSON) | done; sending it by email or Slack is planned |
 | Support tickets, Jira issues, GitHub PRs as work types | done |
 | Zendesk importer | done. Tested against a fake API built from Zendesk's docs; **not yet run on a live account** |
 | Jira importer | done, run on Apache's public Jira |

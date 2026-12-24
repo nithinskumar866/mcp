@@ -45,6 +45,12 @@ def main(argv: list[str] | None = None) -> None:
     delete = sub.add_parser("delete-tenant", help="Delete every row of the current tenant from the database")
     delete.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
 
+    digest = sub.add_parser("digest", help="Summarise the last period: bottleneck, changes, repeated steps, decisions")
+    digest.add_argument("--days", type=int, default=7, help="Period length in days (default 7)")
+    digest.add_argument("--end", help="ISO date the period ends at, exclusive (default: last recorded event)")
+    digest.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    digest.add_argument("--out", help="Write to this file instead of stdout")
+
     serve = sub.add_parser("serve", help="Run the MCP server")
     serve.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
     serve.add_argument("--host", default="127.0.0.1")
@@ -77,6 +83,28 @@ def main(argv: list[str] | None = None) -> None:
         finally:
             con.close()
         print(json.dumps({"db": str(settings.db_path), **summary}, indent=2))
+        return
+
+    if args.command == "digest":
+        from pathlib import Path
+
+        from worktrace.analytics.digest import build_digest, render_markdown
+        from worktrace.db import connect
+
+        if not settings.db_path.exists():
+            raise SystemExit(f"No database at {settings.db_path}")
+        con = connect(settings.db_path, read_only=True)
+        try:
+            end = datetime.fromisoformat(args.end) if args.end else None
+            digest = build_digest(con, settings.tenant_id, days=args.days, end=end)
+        finally:
+            con.close()
+        text = render_markdown(digest) if args.format == "markdown" else json.dumps(digest, indent=2, default=str)
+        if args.out:
+            Path(args.out).write_text(text, encoding="utf-8")
+            print(f"wrote {args.out}")
+        else:
+            print(text)
         return
 
     if args.command == "delete-tenant":
