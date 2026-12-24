@@ -108,3 +108,22 @@ class EventWriter:
                 f"INSERT OR REPLACE INTO {table} VALUES {', '.join([placeholder] * len(part))}",
                 [v for row in part for v in row],
             )
+
+
+TENANT_TABLES = ("event_objects", "events", "objects", "object_links", "actors", "status_map",
+                 "decisions", "import_progress", "sync_state")
+
+
+def delete_tenant(con: duckdb.DuckDBPyConnection, tenant_id: str) -> dict[str, int]:
+    """Remove every row belonging to a tenant, in one transaction. Returns rows deleted per table."""
+    counts: dict[str, int] = {}
+    con.execute("BEGIN")
+    try:
+        for table in TENANT_TABLES:
+            counts[table] = con.execute(f"SELECT COUNT(*) FROM {table} WHERE tenant_id = ?", [tenant_id]).fetchone()[0]
+            con.execute(f"DELETE FROM {table} WHERE tenant_id = ?", [tenant_id])
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    return counts

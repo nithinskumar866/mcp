@@ -114,15 +114,22 @@ class ZendeskClient:
             return r.json()
         raise ZendeskError(f"Zendesk {url} kept failing ({r.status_code}) after {self.max_retries} retries")
 
-    def tickets_since(self, start: datetime) -> Iterator[list[dict]]:
-        page = self.get("/api/v2/incremental/tickets/cursor",
-                        {"start_time": int(start.replace(tzinfo=timezone.utc).timestamp()),
-                         "exclude_deleted": "true"})
+    def ticket_pages(self, start: datetime, cursor: str | None = None) -> Iterator[dict]:
+        """Pages of the incremental export. Each page has `tickets`, `after_url` (the next page)
+        and `end_of_stream`. Pass a stored `after_url` as `cursor` to resume."""
+        page = (self.get(cursor) if cursor else
+                self.get("/api/v2/incremental/tickets/cursor",
+                         {"start_time": int(start.replace(tzinfo=timezone.utc).timestamp()),
+                          "exclude_deleted": "true"}))
         while True:
-            yield page.get("tickets", [])
+            yield page
             if page.get("end_of_stream") or not page.get("after_url"):
                 return
             page = self.get(page["after_url"])
+
+    def tickets_since(self, start: datetime) -> Iterator[list[dict]]:
+        for page in self.ticket_pages(start):
+            yield page.get("tickets", [])
 
     def _pages(self, url: str, params: dict | None, key: str) -> Iterator[dict]:
         page = self.get(url, params)
@@ -153,10 +160,18 @@ class ZendeskClient:
 # --------------------------------------------------------------------------- mapping
 
 
+# Zendesk via types: 8 = "rule" (trigger or automation), 62 = "rule_revision". The channel can
+# be given as the name or the numeric id. source.rel says which kind of rule; notification
+# events use source.type = "rule". See developer.zendesk.com via-object and via-types references.
+_RULE_CHANNELS = {"rule", "rule_revision", 8, 62, "8", "62"}
+
+
 def _is_rule(via: dict | None) -> bool:
     via = via or {}
-    rel = ((via.get("source") or {}).get("rel") or "")
-    return via.get("channel") == "rule" or rel in ("trigger", "automation")
+    source = via.get("source") or {}
+    return (via.get("channel") in _RULE_CHANNELS
+            or source.get("rel") in ("trigger", "automation")
+            or source.get("type") == "rule")
 
 
 def _tags(value) -> set[str]:
@@ -256,25 +271,99 @@ def _user_ids(audits: list[dict]) -> set:
     return ids
 
 
+# Fields the importer reads from a ticket or audit event. Everything else is ignored, and
+# content fields (subject, description, comment bodies, requester details) are never read.
+FIELDS_READ = {
+    "ticket": ["id", "created_at", "group_id", "status", "type", "via.channel"],
+    "audit": ["id", "created_at", "author_id", "via"],
+    "event": ["id", "type", "field_name", "value", "previous_value", "public", "author_id", "via"],
+    "event_fields": ["status", "group_id", "assignee_id", "tags", "priority"],
+    "never": ["subject", "description", "comment body", "attachments", "requester name/email",
+              "custom fields", "satisfaction ratings"],
+}
+
+
+def plan_zendesk(client: ZendeskClient, *, since: datetime | None = None, days: int = 90,
+                 progress: Callable[[str], None] | None = None) -> dict:
+    """Dry run: check access, count the tickets an import would read, and show what would be
+    read from one ticket. Writes nothing."""
+    since = since or datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    groups = client.groups()
+    tickets = pages = 0
+    sample: dict | None = None
+    for page in client.ticket_pages(since):
+        pages += 1
+        live = [t for t in page.get("tickets", []) if t.get("status") != "deleted"]
+        tickets += len(live)
+        if sample is None and live:
+            t = live[0]
+            audits = list(client.audits(t["id"]))
+            seen = sorted({e.get("field_name") for a in audits for e in a.get("events") or []
+                           if e.get("type") in ("Create", "Change") and e.get("field_name")})
+            sample = {"ticket_id": t["id"], "audits": len(audits),
+                      "change_fields_seen": seen,
+                      "change_fields_used": [f for f in seen if f in FIELDS_READ["event_fields"]]}
+        if progress:
+            progress(f"page {pages}: {tickets} tickets so far")
+    # One request per audit page plus one per 100 users; the incremental export is 10/min.
+    requests = pages + tickets + max(1, tickets // 50)
+    return {
+        "source": SOURCE, "since": since.isoformat(), "groups": len(groups), "tickets": tickets,
+        "export_pages": pages, "estimated_requests": requests,
+        "estimated_minutes": round(max(pages / 10, requests / 400), 1),
+        "sample": sample, "fields_read": FIELDS_READ, "writes": 0,
+    }
+
+
+def _save_progress(con, tenant_id, cursor, since, tickets, events, started) -> None:
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    con.execute("INSERT OR REPLACE INTO import_progress VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [tenant_id, SOURCE, cursor, since, tickets, events, started, now])
+
+
+def pending_import(con, tenant_id: str) -> dict | None:
+    row = con.execute("SELECT cursor, since, tickets, events, started_at FROM import_progress "
+                      "WHERE tenant_id = ? AND source = ?", [tenant_id, SOURCE]).fetchone()
+    if not row:
+        return None
+    return dict(zip(("cursor", "since", "tickets", "events", "started_at"), row))
+
+
 def import_zendesk(con: duckdb.DuckDBPyConnection, tenant_id: str, client: ZendeskClient, key: bytes, *,
-                   since: datetime | None = None, days: int = 90,
+                   since: datetime | None = None, days: int = 90, resume: bool = False,
                    progress: Callable[[str], None] | None = None) -> dict:
     started = datetime.now(timezone.utc).replace(tzinfo=None)
+    t0 = time.monotonic()
+    cursor = None
+    tickets = events_before = 0
+    if resume and (pending := pending_import(con, tenant_id)):
+        cursor, since = pending["cursor"], pending["since"]
+        tickets, events_before, started = pending["tickets"], pending["events"], pending["started_at"]
+        if progress:
+            progress(f"resuming after {tickets} tickets")
     since = since or started - timedelta(days=days)
     writer = EventWriter(con, tenant_id)
     for status, category in STATUS_CATEGORIES.items():
         writer.status_category(SOURCE, status, category)
     mapper = Mapper(writer, key, client.groups())
-    tickets = 0
-    for page in client.tickets_since(since):
-        batch = [(t, list(client.audits(t["id"]))) for t in page if t.get("status") != "deleted"]
+    mapper.events = events_before
+    pages = 0
+    for page in client.ticket_pages(since, cursor):
+        pages += 1
+        batch = [(t, list(client.audits(t["id"]))) for t in page.get("tickets", []) if t.get("status") != "deleted"]
         mapper.roles.update(client.roles({u for _, audits in batch for u in _user_ids(audits)} - set(mapper.roles)))
         for ticket, audits in batch:
             mapper.ticket(ticket, audits)
         tickets += len(batch)
         writer.flush()
+        if page.get("after_url") and not page.get("end_of_stream"):
+            _save_progress(con, tenant_id, page["after_url"], since, tickets, mapper.events, started)
         if progress:
-            progress(f"{tickets} tickets, {mapper.events} events")
+            elapsed = time.monotonic() - t0
+            progress(f"page {pages}: {tickets} tickets, {mapper.events} events, {elapsed:.0f}s elapsed")
     writer.flush()
-    con.execute("INSERT OR REPLACE INTO sync_state VALUES (?, ?, ?, 'backfill')", [tenant_id, SOURCE, started])
-    return {"source": SOURCE, "since": since.isoformat(), "tickets": tickets, "events": mapper.events}
+    con.execute("DELETE FROM import_progress WHERE tenant_id = ? AND source = ?", [tenant_id, SOURCE])
+    con.execute("INSERT OR REPLACE INTO sync_state VALUES (?, ?, ?, 'backfill')",
+                [tenant_id, SOURCE, datetime.now(timezone.utc).replace(tzinfo=None)])
+    return {"source": SOURCE, "since": since.isoformat(), "tickets": tickets, "events": mapper.events,
+            "pages": pages, "resumed": cursor is not None}

@@ -95,6 +95,20 @@ CREATE TABLE IF NOT EXISTS decisions (
     PRIMARY KEY (tenant_id, decision_id)
 );
 
+-- An import in progress: where to pick up after an interruption. Deleted when the import
+-- finishes, so a row here means "resume me".
+CREATE TABLE IF NOT EXISTS import_progress (
+    tenant_id    VARCHAR NOT NULL,
+    source       VARCHAR NOT NULL,
+    cursor       VARCHAR NOT NULL,   -- next page to fetch
+    since        TIMESTAMP NOT NULL,
+    tickets      INTEGER NOT NULL,
+    events       INTEGER NOT NULL,
+    started_at   TIMESTAMP NOT NULL,
+    updated_at   TIMESTAMP NOT NULL,
+    PRIMARY KEY (tenant_id, source)
+);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     tenant_id        VARCHAR NOT NULL,
     source           VARCHAR NOT NULL,

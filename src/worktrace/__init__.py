@@ -37,6 +37,13 @@ def main(argv: list[str] | None = None) -> None:
     zd.add_argument("--days", type=int, default=90, help="Import tickets changed in the last N days")
     zd.add_argument("--incremental", action="store_true",
                     help="Only fetch tickets changed since the last sync (1 day overlap)")
+    zd.add_argument("--dry-run", action="store_true",
+                    help="Check access and count what would be imported; write nothing")
+    zd.add_argument("--resume", action="store_true",
+                    help="Continue an interrupted import from where it stopped")
+
+    delete = sub.add_parser("delete-tenant", help="Delete every row of the current tenant from the database")
+    delete.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
 
     serve = sub.add_parser("serve", help="Run the MCP server")
     serve.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
@@ -72,6 +79,28 @@ def main(argv: list[str] | None = None) -> None:
         print(json.dumps({"db": str(settings.db_path), **summary}, indent=2))
         return
 
+    if args.command == "delete-tenant":
+        import sys
+
+        from worktrace.db import DatabaseNotFound, connect
+        from worktrace.ingest.store import delete_tenant
+
+        if not settings.db_path.exists():
+            raise SystemExit(f"No database at {settings.db_path}")
+        if not args.yes:
+            answer = input(f"Delete ALL data for tenant {settings.tenant_id!r} in {settings.db_path}? "
+                           "Type the tenant id to confirm: ")
+            if answer.strip() != settings.tenant_id:
+                raise SystemExit("Not deleted.")
+        con = connect(settings.db_path)
+        try:
+            counts = delete_tenant(con, settings.tenant_id)
+            con.execute("CHECKPOINT")
+        finally:
+            con.close()
+        print(json.dumps({"db": str(settings.db_path), "tenant": settings.tenant_id, "deleted": counts}, indent=2))
+        return
+
     if args.command == "import":
         import sys
         from datetime import timedelta
@@ -82,19 +111,37 @@ def main(argv: list[str] | None = None) -> None:
         if settings.using_dev_key:
             print("warning: WORKTRACE_PSEUDONYM_KEY is not set; using the insecure dev key.", file=sys.stderr)
         if args.source == "zendesk":
-            from worktrace.ingest.zendesk import SOURCE, ZendeskClient, ZendeskError, import_zendesk
+            from worktrace.ingest.zendesk import (SOURCE, ZendeskClient, ZendeskError, import_zendesk,
+                                                  pending_import, plan_zendesk)
+
+            log = lambda msg: print(f"  {msg}", file=sys.stderr)  # noqa: E731
+            if args.dry_run:
+                try:
+                    client = ZendeskClient(args.subdomain)
+                    summary = plan_zendesk(client, days=args.days, progress=log)
+                    client.close()
+                except ZendeskError as exc:
+                    raise SystemExit(f"dry run failed: {exc}") from exc
+                print(json.dumps({"dry_run": True, "tenant": settings.tenant_id, **summary}, indent=2))
+                return
 
             con = connect(settings.db_path)
             try:
+                if (pending := pending_import(con, settings.tenant_id)) and not args.resume:
+                    print(f"warning: an earlier import stopped after {pending['tickets']} tickets; "
+                          "pass --resume to continue it, or this import starts over.", file=sys.stderr)
                 client = ZendeskClient(args.subdomain)
                 since = None
                 if args.incremental and (previous := last_sync(con, settings.tenant_id, SOURCE)):
                     since = previous - timedelta(days=1)
                 summary = import_zendesk(con, settings.tenant_id, client, settings.pseudonym_key, since=since,
-                                         days=args.days, progress=lambda msg: print(f"  {msg}", file=sys.stderr))
+                                         days=args.days, resume=args.resume, progress=log)
                 client.close()
             except ZendeskError as exc:
-                raise SystemExit(f"import failed: {exc}") from exc
+                raise SystemExit(f"import failed: {exc}\nRe-run with --resume to continue from the last "
+                                 "completed page.") from exc
+            except KeyboardInterrupt:
+                raise SystemExit("\ninterrupted. Re-run with --resume to continue.") from None
             finally:
                 con.close()
             print(json.dumps({"db": str(settings.db_path), "tenant": settings.tenant_id, **summary}, indent=2))

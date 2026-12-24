@@ -158,3 +158,67 @@ def test_auth_error_is_actionable():
     client = ZendeskClient("acme", transport=httpx.MockTransport(lambda r: httpx.Response(403)))
     with pytest.raises(ZendeskError, match="ZENDESK_API_TOKEN"):
         client.groups()
+
+
+def test_rule_detection_covers_documented_forms():
+    from worktrace.ingest.zendesk import _is_rule
+    # trigger and automation, by name, by numeric via id, and by source
+    assert _is_rule({"channel": "rule", "source": {"rel": "trigger"}})
+    assert _is_rule({"channel": 8, "source": {"rel": "automation"}})
+    assert _is_rule({"channel": "8"})
+    assert _is_rule({"channel": "web", "source": {"rel": "automation"}})
+    assert _is_rule({"channel": "system", "source": {"type": "rule", "id": 61}})  # notification event
+    # people and plain API calls are not rules
+    assert not _is_rule({"channel": "web", "source": {"rel": None}})
+    assert not _is_rule({"channel": "api", "source": {"rel": None}})
+    assert not _is_rule(None)
+
+
+def test_dry_run_counts_and_writes_nothing(con):
+    from worktrace.ingest.zendesk import plan_zendesk
+    calls: list[str] = []
+    client = ZendeskClient("acme", transport=httpx.MockTransport(fake_api(calls)), sleep=lambda s: None)
+    plan = plan_zendesk(client, since=datetime(2026, 9, 1))
+    assert plan["tickets"] == 3 and plan["export_pages"] == 2 and plan["groups"] == 2
+    assert plan["sample"]["change_fields_used"] == ["group_id", "status", "tags"]
+    assert "subject" in plan["fields_read"]["never"]
+    assert len({c.split("/")[6] for c in calls if "/audits" in c}) == 1  # one sample ticket only
+    assert con.execute("SELECT COUNT(*) FROM events WHERE tenant_id = ?", [TENANT]).fetchone()[0] == 0
+
+
+def test_interrupted_import_resumes_from_last_page(con):
+    from worktrace.ingest.zendesk import import_zendesk, pending_import
+    calls: list[str] = []
+    fail = {"on": True}
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        # the second export page (ticket 3) fails the first time only
+        if fail["on"] and "/tickets/3/audits" in request.url.path:
+            fail["on"] = False
+            return httpx.Response(500, text="boom")
+        return fake_api(calls)(request)
+
+    client = ZendeskClient("acme", transport=httpx.MockTransport(flaky), sleep=lambda s: None, max_retries=0)
+    with pytest.raises(ZendeskError):
+        import_zendesk(con, TENANT, client, KEY, since=datetime(2026, 9, 1))
+    pending = pending_import(con, TENANT)
+    assert pending and pending["tickets"] == 2 and "cursor=abc" in pending["cursor"]
+    assert con.execute("SELECT COUNT(*) FROM objects WHERE tenant_id = ?", [TENANT]).fetchone()[0] == 2
+
+    calls.clear()
+    summary = import_zendesk(con, TENANT, client, KEY, resume=True)
+    assert summary["resumed"] and summary["tickets"] == 3 and summary["pages"] == 1
+    assert not any("/tickets/1/audits" in c or "/tickets/2/audits" in c for c in calls)  # page 1 not refetched
+    assert pending_import(con, TENANT) is None
+    assert con.execute("SELECT COUNT(*) FROM objects WHERE tenant_id = ?", [TENANT]).fetchone()[0] == 3
+
+
+def test_delete_tenant_leaves_other_tenants(con, imported):
+    from worktrace.ingest.store import delete_tenant
+    other = ZendeskClient("acme", transport=httpx.MockTransport(fake_api([])), sleep=lambda s: None)
+    import_zendesk(con, "other", other, KEY, since=datetime(2026, 9, 1))
+    counts = delete_tenant(con, TENANT)
+    assert counts["events"] > 0 and counts["objects"] == 3
+    for table in ("events", "objects", "actors", "sync_state"):
+        assert con.execute(f"SELECT COUNT(*) FROM {table} WHERE tenant_id = ?", [TENANT]).fetchone()[0] == 0
+        assert con.execute(f"SELECT COUNT(*) FROM {table} WHERE tenant_id = 'other'").fetchone()[0] > 0
