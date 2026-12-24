@@ -191,6 +191,8 @@ class Mapper:
     events: int = 0
 
     def __post_init__(self) -> None:
+        for gid, name in self.groups.items():
+            self.writer.ref(SOURCE, "group", name, gid)
         self.customer = self.writer.actor(pseudonymize(self.key, SOURCE, EXTERNAL), SOURCE, None, is_external=True)
         self.rule = self.writer.actor(pseudonymize(self.key, SOURCE, RULE_ACTOR), SOURCE, None, is_bot=True)
 

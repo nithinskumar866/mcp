@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from worktrace.analytics.common import InvalidQuery, Window
 from worktrace.analytics.repetition import find_repetition
+from worktrace.analytics.rules import zendesk_trigger
 
 # Actions that need a person's judgment: a rule cannot do them, so they are never candidates.
 JUDGMENT_ACTIVITIES = {
@@ -125,6 +126,9 @@ def rank_automation_candidates(
 
     categories = {(src, status): cat for src, status, cat in con.execute(
         "SELECT source, status, category FROM status_map WHERE tenant_id = ?", [tenant_id]).fetchall()}
+    zendesk_groups = {name: ext for name, ext in con.execute(
+        "SELECT name, external_id FROM source_refs WHERE tenant_id = ? AND source = 'zendesk' AND kind = 'group'",
+        [tenant_id]).fetchall()}
 
     candidates, excluded = [], []
     for p in found["data"]:
@@ -164,6 +168,10 @@ def rank_automation_candidates(
                 "teams": p["teams"],
             },
             "estimate": None,
+            "deploy": (zendesk_trigger({**p, "suggested_rule": suggested_rule(p)}, zendesk_groups)
+                       if p["trigger"]["source"] == "zendesk" or p["follow_up"]["source"] == "zendesk"
+                       else {"platform": "jira", "available": False,
+                             "reason": "Jira automation rules are built in the Jira UI; use suggested_rule"}),
         }
         if minutes_per_step is not None:
             hours_week = p["per_week"] * minutes_per_step / 60
@@ -189,6 +197,8 @@ def rank_automation_candidates(
         "Ranked by measured predictable_steps_per_week = manual_steps_per_week x consistency.",
         "wrong_fire_rate = share of triggers where people did NOT do the step; a rule firing on every "
         "trigger would be wrong this often, so check those cases before automating.",
+        "deploy.body (Zendesk) is a ready-to-install trigger exported with active=false; a person reviews "
+        "and enables it. Fill any <GROUP_ID:...> placeholders listed in deploy.unresolved.",
     ]
     if minutes_per_step is None:
         notes.append("No savings estimate: pass minutes_per_step (your assumption of hands-on time "

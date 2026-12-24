@@ -93,6 +93,8 @@ or vendor). It then reports the team-controlled bottleneck separately.
 `find_repetition` looks for "after step A on a ticket, a person does step B within minutes".
 It can also find steps that depend on a tag ("when a ticket tagged `billing` is opened...").
 `rank_automation_candidates` turns these into rules and ranks them by measured volume.
+For Zendesk, each candidate also carries a `deploy` block: the exact trigger body for
+Zendesk's Triggers API, created inactive, with the group ids learned during import.
 
 ![Top automation candidates](docs/images/automation-candidates.svg)
 
@@ -210,6 +212,18 @@ Real output from `rank_automation_candidates(minutes_per_step=1)` on the demo da
       "hours_saved_per_year": 35.0,
       "formula": "manual_steps_per_week x minutes_per_step / 60 (x 52 per year)",
       "assumptions": { "minutes_per_step": 1 }
+    },
+    "deploy": {
+      "platform": "zendesk",
+      "available": true,
+      "body": { "trigger": {
+        "title": "WorkTrace: when moved to tech, add tag escalated",
+        "active": false,
+        "conditions": { "all": [{ "field": "group_id", "operator": "value", "value": "<GROUP_ID:tech>" }], "any": [] },
+        "actions": [{ "field": "current_tags", "value": "escalated" }]
+      }},
+      "api": { "method": "POST", "path": "/api/v2/triggers" },
+      "unresolved": ["group id for 'tech'"]
     }
   }],
   "meta": {
@@ -228,6 +242,8 @@ Real output from `rank_automation_candidates(minutes_per_step=1)` on the demo da
 - **consistency:** how often people do B after A (88%).
 - **follow_up_coverage:** how often B happens right after A (100%, so the escalated tag is never added any other way).
 - **wrong_fire_rate:** how often a rule that always fires would do something people didn't (12%).
+- **deploy:** the trigger ready for Zendesk, created inactive so an admin reviews it first. On
+  imported data the group ids are filled in; the demo data has none, so they are placeholders.
 
 ---
 
@@ -282,7 +298,7 @@ uv run worktrace seed --reset                                                   
 # run the MCP server (stdio)
 uv run worktrace --db data/support.duckdb --tenant demo-support serve
 
-# tests (59)
+# tests (69)
 uv run pytest
 ```
 
@@ -438,6 +454,7 @@ src/worktrace/
     flow.py                   find_bottlenecks, compare_periods, rework
     repetition.py             find_repetition (incl. tag-conditioned patterns)
     automation.py             rank_automation_candidates (rules, exclusions, estimates)
+    rules.py                  Zendesk trigger bodies for candidates (deploy block)
     decisions.py              record / list / check / delete decisions
     stats.py                  percentiles, Mann-Whitney U, Poisson and proportion tests
   ingest/
@@ -457,6 +474,7 @@ docs/images/                  README figures
 |---|---|
 | 10 tools, 2 resources, 3 prompts | done |
 | Decision tracking (record, then check before vs after) | done |
+| Ready-to-install Zendesk trigger per candidate | done (returned as JSON; creating it in Zendesk is a manual step) |
 | Support tickets, Jira issues, GitHub PRs as work types | done |
 | Zendesk importer | done. Tested against a fake API built from Zendesk's docs; **not yet run on a live account** |
 | Jira importer | done, run on Apache's public Jira |

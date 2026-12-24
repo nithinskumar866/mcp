@@ -20,6 +20,7 @@ class EventWriter:
     _events: list[tuple] = field(default_factory=list)
     _event_objects: list[tuple] = field(default_factory=list)
     _status_map: dict[tuple[str, str], tuple] = field(default_factory=dict)
+    _refs: dict[tuple[str, str, str], tuple] = field(default_factory=dict)
 
     def actor(self, actor_id: str, source: str, team: str | None, is_bot: bool = False,
               is_external: bool = False) -> str:
@@ -73,6 +74,10 @@ class EventWriter:
             raise ValueError(f"Unknown status category {category!r}")
         self._status_map[(source, status)] = (self.tenant_id, source, status, category)
 
+    def ref(self, source: str, kind: str, name: str, external_id: str) -> None:
+        """Remember the source's id for a name WorkTrace reports (groups, statuses). Never people."""
+        self._refs[(source, kind, name)] = (self.tenant_id, source, kind, name, str(external_id))
+
     def flush(self) -> dict[str, int]:
         counts = {
             "actors": len(self._actors),
@@ -86,6 +91,7 @@ class EventWriter:
             self._bulk("events", self._events)
             self._bulk("event_objects", self._event_objects)
             self._bulk("status_map", list(self._status_map.values()))
+            self._bulk("source_refs", list(self._refs.values()))
             self.con.execute("COMMIT")
         except Exception:
             self.con.execute("ROLLBACK")
@@ -95,6 +101,7 @@ class EventWriter:
         self._events.clear()
         self._event_objects.clear()
         self._status_map.clear()
+        self._refs.clear()
         return counts
 
     def _bulk(self, table: str, rows: list[tuple], chunk: int = 500) -> None:
@@ -111,7 +118,7 @@ class EventWriter:
 
 
 TENANT_TABLES = ("event_objects", "events", "objects", "object_links", "actors", "status_map",
-                 "decisions", "import_progress", "sync_state")
+                 "source_refs", "decisions", "import_progress", "sync_state")
 
 
 def delete_tenant(con: duckdb.DuckDBPyConnection, tenant_id: str) -> dict[str, int]:

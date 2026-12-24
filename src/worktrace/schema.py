@@ -109,6 +109,17 @@ CREATE TABLE IF NOT EXISTS import_progress (
     PRIMARY KEY (tenant_id, source)
 );
 
+-- Names WorkTrace reports mapped back to the source's ids (e.g. Zendesk group name -> id),
+-- so an exported rule can carry the real id. Never people.
+CREATE TABLE IF NOT EXISTS source_refs (
+    tenant_id    VARCHAR NOT NULL,
+    source       VARCHAR NOT NULL,
+    kind         VARCHAR NOT NULL,   -- group | status | ...
+    name         VARCHAR NOT NULL,
+    external_id  VARCHAR NOT NULL,
+    PRIMARY KEY (tenant_id, source, kind, name)
+);
+
 CREATE TABLE IF NOT EXISTS sync_state (
     tenant_id        VARCHAR NOT NULL,
     source           VARCHAR NOT NULL,
